@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.10,<3.14"
-# dependencies = ["gradio>=5,<7", "faster-whisper>=1.1", "pandas", "requests", "skia-python>=138"]
+# dependencies = ["gradio>=5,<7", "faster-whisper>=1.1", "numpy", "pandas", "requests", "skia-python>=138"]
 # ///
 """Small local video editor: import -> read audio -> captions and
 animations that match your words -> export.
@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import gradio as gr
+import numpy as np
 import pandas as pd
 import requests
 import skia
@@ -417,6 +418,18 @@ def probe(video):
     return width, height, float(info["format"]["duration"]), has_audio
 
 
+def load_sound(video):
+    """Read the sound with FFmpeg, in the form Whisper wants (16 kHz, mono)."""
+    result = subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", video, "-map", "0:a:0", "-ac", "1",
+         "-ar", "16000", "-af", "aresample=async=1:first_pts=0", "-f", "s16le", "-"],
+        capture_output=True)
+    if result.returncode or not result.stdout:
+        raise gr.Error("Could not read the sound: "
+                       + result.stderr.decode("utf-8", "replace")[-400:])
+    return np.frombuffer(result.stdout, np.int16).astype(np.float32) / 32768
+
+
 def read_audio(video, size, language, progress=gr.Progress()):
     if not video:
         raise gr.Error("Import a video first.")
@@ -429,7 +442,7 @@ def read_audio(video, size, language, progress=gr.Progress()):
         _whisper.clear()
         _whisper[size] = WhisperModel(size, device="cpu", compute_type="int8")
     segments, info = _whisper[size].transcribe(
-        video, language=language.strip() or None, vad_filter=True,
+        load_sound(video), language=language.strip() or None, vad_filter=True,
         word_timestamps=True)
     rows, words = [], []
     for seg in segments:
